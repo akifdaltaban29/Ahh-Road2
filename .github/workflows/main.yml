@@ -1,0 +1,62 @@
+name: Build HTML to AAB
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main", "ana" ]
+    paths-ignore:
+      - ".github/**"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Prepare web app
+        run: |
+          mkdir -p www
+          if [ -f "index.html" ]; then
+            cp index.html www/index.html
+          else
+            FILE=$(find . -maxdepth 1 -type f -iname "*.html" | head -n 1)
+            cp "$FILE" www/index.html
+          fi
+
+      - name: Setup Node & Java
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Init Capacitor Android project
+        run: |
+          npm init -y
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npx cap init "Apex Off-Road" "com.akifdaltaban29.apexoffroad" --web-dir www
+          npx cap add android
+          npx cap copy android
+
+      - name: Generate upload keystore & build AAB
+        run: |
+          cd android
+          keytool -genkeypair -v -keystore upload-keystore.jks \
+            -keyalg RSA -keysize 2048 -validity 10000 -alias upload \
+            -storepass android123 -keypass android123 \
+            -dname "CN=Akif, OU=Dev, O=Game, L=City, S=State, C=TR"
+          ./gradlew bundleRelease \
+            -Pandroid.injected.signing.store.file=$(pwd)/upload-keystore.jks \
+            -Pandroid.injected.signing.store.password=android123 \
+            -Pandroid.injected.signing.key.alias=upload \
+            -Pandroid.injected.signing.key.password=android123
+
+      - name: Upload AAB and Keystore
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-off-road-aab
+          path: |
+            android/app/build/outputs/bundle/release/app-release.aab
+            android/upload-keystore.jks
